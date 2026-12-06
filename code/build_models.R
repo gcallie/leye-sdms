@@ -58,7 +58,7 @@ used_sv <- vect(occs,
               crs = proj)
 used_sv # Preview object
 
-plot(envs[["slope_5000"]]) # Plot test raster
+plot(envs[[2]]) # Plot test raster
 plot(used_sv, add = TRUE, col = "white", pch = 1) # Overlay used points
 
 ## Create blocks
@@ -86,7 +86,7 @@ ggsave(paste0("outputs/", sp, "_blocks_mess.png"), width = 3, height = 4, dpi = 
 # Build candidate models
 
 ## Define tuning parameters
-tune.args <- list(fc = c("L", "LQ"), rm = 1:4) # Linear, quadratic, and hinge functional forms with regularization multipliers of 1, 2, 3, 4
+tune.args <- list(fc = c("L", "LQ"), rm = 1:4) # Linear and quadratic functional forms with regularization multipliers of 1, 2, 3, 4
 
 ## Fit models
 system.time(mod <- ENMevaluate(occs = occs, 
@@ -99,6 +99,6 @@ system.time(mod <- ENMevaluate(occs = occs,
                    parallel = FALSE))
   
 # Save raw model output
-saveENMevaluation(mod, paste0("outputs/", sp, "_maxent_mod_v2.rds"))
+saveENMevaluation(mod, paste0("outputs/", sp, "_maxent_mod.rds"))
 
 

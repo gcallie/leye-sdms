@@ -9,9 +9,9 @@ library(tidyverse)
 
 # Define species
 #sp <- "cagi"
-#sp <- "stth"
+sp <- "stth"
 #sp <- "agave"
-sp <- "leye"
+#sp <- "leye"
 
 # Create list of forage species
 if (sp == "cagi" | sp == "stth" | sp == "agave") {
@@ -44,10 +44,15 @@ mod
 
 # Create table of model evaluation for different tuning arguments
 results <- mod@results
-results
+results_table <- results |> 
+  select(fc, rm, or.10p.avg, cbi.val.avg, delta.AICc, ncoef) |> 
+  mutate(across(or.10p.avg:delta.AICc,
+                .fns = ~ format(round(.x, digits = 3)))) |> 
+  arrange(delta.AICc)
+results_table
 
 # Save model table output
-write_csv(results, paste0("outputs/", sp, "_mod_results.csv"))
+write_csv(results_table, paste0("outputs/", sp, "_mod_results.csv"))
 
 # Rank models based on CBI, deltaAIC, or.10p.avg
 ## IDEAL: 
