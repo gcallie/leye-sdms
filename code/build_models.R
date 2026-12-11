@@ -22,44 +22,49 @@ if (sp == "cagi" | sp == "stth" | sp == "agave") {
 # Read in data
 
 ## Species points (used/available)
-occs_pa <- read_csv(paste0("data/processed/", sp, "_used.csv"))
+occs_pa <- read_csv(paste0("data_processed/", sp, "_used.csv"))
 occs <- occs_pa |> 
   select(-pa, -weight) # Create smaller df with just lat/long
-bg_pa <- read_csv(paste0("data/processed/", sp, "_avail.csv"))
+bg_pa <- read_csv(paste0("data_processed/", sp, "_avail.csv"))
 bg <- bg_pa |> # Create smaller df with just lat/long
   select(-pa, -weight)
 
 ## Study area polygon/environmental covariate rasters
-az <- vect("data/processed/az_boundary.shp")
-az_buffered <- vect("data/processed/az_buffered.shp")
+az <- vect("data_processed/az_boundary.shp")
+az_buffer <- vect("data_processed/az_buffer.shp")
 
 if(forage == TRUE) {
-  envs <- rast("data/processed/covs4foragesdms.tif")
+  envs <- rast("data_processed/covs4foragesdms_buffer.tif")
+  proj <- crs(envs) # Store projection
+  envs <- crop(envs, az_buffer, mask = TRUE) # Crop environmental rasters to buffered AZ extent
 } else if (sp == "leye") {
-  envs <- rast("data/processed/covs4leyesdm_z.tif")
+  envs <- rast("data_processed/covs4leyesdm.tif")
 } else {
   warning("Species not defined.")
 }
 
-proj <- crs(envs) # Store projection
-envs <- crop(envs, az_buffered, mask = TRUE) # Crop environmental rasters to study area
-
-# Thin data to retain only one occurrence per grid cell
-occs.cells <- terra::extract(envs[[1]], occs, cellnumbers = TRUE, ID = FALSE) # Number raster cells
-occs.cell.dups <- duplicated(occs.cells[, 1]) # Find cases where cells contain more than one used point
-occs <- occs[!occs.cell.dups, ] # Remove extra points
-occs
+# Check raster covriate data input is correct
+plot(envs)
 
 # Partition used/available data into validation and training bins for k-fold cross-validation (spatial block)
 
-## Generate SpatVector of used points
+## Generate SpatVectors of used/available points
 used_sv <- vect(occs,
               geom = c("longitude", "latitude"),
               crs = proj)
 used_sv # Preview object
 
-plot(envs[[2]]) # Plot test raster
-plot(used_sv, add = TRUE, col = "white", pch = 1) # Overlay used points
+## Generate SpatVector of used points
+avail_sv <- vect(bg,
+                geom = c("longitude", "latitude"),
+                crs = proj)
+avail_sv # Preview object
+
+## Visualize used and available points
+plot(envs[[1]])
+plot(avail_sv, add = TRUE, col = "white", pch = 1) # Overlay available points
+plot(used_sv, add = TRUE, col = "red", pch = 1) # Overlay used points
+plot(az, add = TRUE) # Overlay AZ boundary
 
 ## Create blocks
 block <- get.block(occs, bg, orientation = "lat_lon")
@@ -86,7 +91,7 @@ ggsave(paste0("outputs/", sp, "_blocks_mess.png"), width = 3, height = 4, dpi = 
 # Build candidate models
 
 ## Define tuning parameters
-tune.args <- list(fc = c("L", "LQ"), rm = 1:4) # Linear and quadratic functional forms with regularization multipliers of 1, 2, 3, 4
+tune.args <- list(fc = c("L", "LQ"), rm = 1:3) # Linear and quadratic functional forms with regularization multipliers of 1, 2, 3
 
 ## Fit models
 system.time(mod <- ENMevaluate(occs = occs, 
@@ -100,5 +105,4 @@ system.time(mod <- ENMevaluate(occs = occs,
   
 # Save raw model output
 saveENMevaluation(mod, paste0("outputs/", sp, "_maxent_mod.rds"))
-
 

@@ -9,9 +9,9 @@ library(tidyverse)
 
 # Define species
 #sp <- "cagi"
-sp <- "stth"
+#sp <- "stth"
 #sp <- "agave"
-#sp <- "leye"
+sp <- "leye"
 
 # Create list of forage species
 if (sp == "cagi" | sp == "stth" | sp == "agave") {
@@ -22,9 +22,9 @@ if (sp == "cagi" | sp == "stth" | sp == "agave") {
 
 # Read in environmental rasters
 if(forage == TRUE) {
-  envs <- rast("data/processed/covs4foragesdms.tif")
+  envs <- rast("data_processed/covs4foragesdms_buffer.tif")
 } else if (sp == "leye") {
-  envs <- rast("data/processed/covs4leyesdm_z.tif")
+  envs <- rast("data_processed/covs4leyesdm.tif")
 } else {
   warning("Species not defined.")
 }
@@ -33,8 +33,9 @@ proj <- crs(envs) # Store projection
 proj
 plot(envs) # Plot to make sure correct covariates appear
 
-# Read in study area polygon
-az <- vect("data/processed/az_boundary.shp")
+# Read in Arizona boundary polygon
+az <- vect("data_processed/az_boundary.shp")
+az_buffer <- vect("data_processed/az_buffer.shp")
 
 # Read in model file
 mod <- loadENMevaluation(paste0("outputs/", sp, "_maxent_mod.rds"))
@@ -64,7 +65,7 @@ results_ranked <- results |>
   relocate(or.10p.avg, .before = delta.AICc) |> 
   relocate(cbi.val.avg, .before = or.10p.avg) |> 
   filter(or.10p.avg <= 0.2) |>  # Keep models only with low omission rates (to penalize overfitting)
-  filter(cbi.val.avg >= 0.7) |> # Keep models with moderate to strong predictive power |> 
+  filter(cbi.val.avg >= 0.6) |> # Keep models with moderate to strong predictive power |> 
   arrange(delta.AICc) # |> # Show lowest delta.AICc values at the top
   #arrange(desc(cbi.val.avg)) #|> # Show highest cbi.val.avg values at the top
   #arrange(or.10p.avg) # Show lowest remaining or.10p.avg values at the top
@@ -85,9 +86,23 @@ opt.mod <- eval.models(mod)[[opt.tune.args]]
 betas <- opt.mod$betas |> 
   as.data.frame() |> 
   rename(beta = `opt.mod$betas`) |> 
-  rownames_to_column(var = "covariate")
+  rownames_to_column(var = "covariate") |> 
+  arrange(desc(abs(beta)))
 
 betas # Preview object
+
+betas |> 
+  mutate(covariate = fct_reorder(covariate, beta)) |> 
+  mutate(color = ifelse(beta < 0, "Negative selection", "Positive selection")) |> 
+  ggplot(aes(x = beta, y = covariate, color = color, shape = color)) + 
+  geom_point(size = 3) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  theme_minimal() +
+  labs(x = "Beta",
+       y = "Covariate",
+       color = "",
+       shape = "")
+ggsave(paste0("outputs/", sp, "_betas_plot.png"), width = 5, height = 7, dpi = 300)
 
 # Save beta table output
 write_csv(betas, paste0("outputs/", sp, "_betas_", opt.tune.args, ".csv"))

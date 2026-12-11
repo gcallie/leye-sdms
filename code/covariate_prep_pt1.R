@@ -1,151 +1,244 @@
-# Prepare environmental raster data for collinearity tests
+# Prepare environmental raster data for forage species SDMs
+## Process bioclimatic and DEM rasters, calculate additional DEM covariates, test collinearity, and z-score standardize
 
 # Load packages
+library(tidyterra)
 library(tidyverse)
 library(terra)
+library(usdm)
+library(MuMIn)
 
-# READ IN, REPROJECT, AND CROP RASTER DATA #
+# Read in, reproject, and crop environmental raster data
 
-# Read in and rename bioclim normals rasters
-bioclim_files <- list.files("data/raw/bioclim_normals") # Create list of bioclimatic normal rasters 
-subset <- c("MWMT", "MCMT", "DD_0", "Eref",
-            "Tave_wt", "Tave_sp", "Tave_sm", "Tave_at",
-            "PPT_wt", "PPT_sp", "PPT_sm", "PPT_at") # Define subset of bioclim variables to read in
-subset_regex <- str_c(subset, collapse = "|") # Collapse into regex
-bioclim_subset <- str_subset(bioclim_files, subset_regex)
-bioclim_subset # Preview result
-bioclim_labels <- str_extract(bioclim_subset, "(?<=2020_).*?(?=\\.)") # Pull covariate names from list of file name subset
-bioclim_labels # Preview result
+# Read in AZ boundary polygon (Lambert Equal Area)
+az <- vect("data_raw/az_boundary_lambert.shp")
+proj <- crs(az) # Store Lambert projecton
+proj
+writeVector(az, "data_processed/az_boundary.shp", overwrite = TRUE) # Save copy to processed data folder
 
-# Create multi-layer SpatRaster object for bioclim variables
-bioclim_raw <- rast(paste0("data/raw/bioclim_normals/", bioclim_subset), 
-                    bioclim_labels)
-bioclim_raw # Preview object
-names(bioclim_raw) <- bioclim_labels # Rename raster layers with covariate names
-names(bioclim_raw) # Check that names are correct
-#writeRaster(bioclim_raw, "data/raw/bioclim_raw.tif", overwrite = TRUE) # Save output
+# Create AZ polygon object buffered by 100km
+az_buffer <- buffer(az, width = 100000)
+plot(az)
+plot(az_buffer)
+writeVector(az_buffer, "data_processed/az_buffer.shp", overwrite = TRUE) # Save to processed data folder
 
-# Read in DEM raster and create SpatRaster object
-dem_raw <- rast("data/raw/elevation.tif")
+# Create version of buffer for cropping EPSG:4326 layers
+az_4326 <- vect("data_raw/az_boundary_4326.shp")
+az_4326_buffer <- buffer(az_4326, width = 100000)
+plot(az_4326)
+plot(az_4326_buffer)
+
+# Reproject, crop, resample where necessary
+
+# DEM
+## Read in DEM raster and create SpatRaster object
+dem_raw <- rast("data_raw/elevation.tif")
 dem_raw # Preview object
 plot(dem_raw) # Plot DEM
-dem_project <- project(dem_raw, crs(bioclim_raw)) # Reproject to same CRS as bioclim variables
+dem_project <- project(dem_raw, proj) # Reproject to Lambert Equal Area
 dem_project # Preview object
 plot(dem_project) # Plot projected DEM
 
-# Read in karst and pseudokarst polygons and create SpatVector object
-karst_raw <- vect("data/raw/karst.geojson")
-karst_raw # Preview object
-#plot(karst_raw) # Plot karst polygons
-karst_project <- project(karst_raw, crs(bioclim_raw)) # Reproject to same CRS as bioclim variables
-karst_project # Preview object
-#plot(karst_project) # Plot projected karst polygons
- 
-# Read in AZ boundary and create SpatVector object
-az_project <- vect("data/raw/az_boundary_lambert.shp")
-az_project # Preview object
-plot(az_project) # Plot boundary
-writeVector(az_project, "data/processed/az_boundary.shp", overwrite = TRUE) # Save output
+## Crop DEM
+elev <- crop(dem_project, az_buffer) 
+elev # Preview object
+plot(elev) # Plot cropped DEM raster
+plot(az, add = TRUE) # Overlay AZ boundary
+writeRaster(elev, "data_processed/elev.tif", overwrite = TRUE) # Save output
 
-# Create AZ boundary buffered by 75km to ensure pseudooptimization buffers for occurrence points do not fall outside of rasters
-az_buffered <- terra::buffer(az_project, width = 75000) 
-plot(az_project) # Plot AZ boundary
-plot(az_buffered, add = TRUE) # Overlay AZ buffer
-writeVector(az_buffered, "data/processed/az_buffered.shp", overwrite = TRUE) # Save output
-
-# Crop bioclim rasters to study area
-bioclim_crop <- crop(bioclim_raw, az_buffered)
-bioclim_crop # Preview object
-plot(bioclim_crop) # Plot cropped bioclim rasters
-writeRaster(bioclim_crop, "data/processed/bioclim_az_buffered.tif", overwrite = TRUE) # Save output
-
-# Crop DEM raster
-dem_crop <- crop(dem_project, az_buffered) 
-dem_crop # Preview object
-plot(dem_crop) # Plot cropped DEM raster
-plot(az_project, add = TRUE) # Overlay AZ boundary
-writeRaster(dem_crop, "data/processed/elev_az_buffered.tif", overwrite = TRUE) # Save output
-
-# Crop karst polygons
-karst_crop <- crop(karst_project, az_buffered)
-karst_crop # Preview object
-plot(karst_crop) # Plot cropped karst polygons
-plot(az_project, add = TRUE) # Overlay AZ boundary
-writeVector(karst_crop, "data/processed/karst_az_buffered.shp", overwrite = TRUE) # Save output
-
-
-# CALCULATE ADDITIONAL COVARIATES #
-
-# Generate covariates from DEM
-## Slope
-slope <- terrain(dem_crop, 
-                  v = "slope", 
-                  unit = "degrees",
-                  neighbors = 8)
+## Generate additional covariates from DEM
+### Slope
+slope <- terrain(elev, 
+                 v = "slope", 
+                 unit = "degrees",
+                 neighbors = 8)
 slope # Preview object
 plot(slope) # Plot slope raster
-writeRaster(slope, "data/processed/slope_az_buffered.tif", overwrite = TRUE) # Save output
+writeRaster(slope, "data_processed/slope.tif", overwrite = TRUE) # Save output
 
-## Aspect
-aspect <- terrain(dem_crop, 
+### Aspect
+aspect <- terrain(elev, 
                   v = "aspect", 
                   unit = "degrees",
                   neighbors = 8)
 aspect # Preview object
 plot(aspect) # Plot aspect raster
-writeRaster(aspect, "data/processed/aspect_az_buffered.tif", overwrite = TRUE) # Save output
+writeRaster(aspect, "data_processed/aspect.tif", overwrite = TRUE) # Save output
 
-## Terrain Ruggedness Index
-tri <- terrain(dem_crop, 
+### Terrain Ruggedness Index
+tri <- terrain(elev, 
                v = "TRI")
 tri # Preview object
 plot(tri) # Plot TRI raster
-writeRaster(tri, "data/processed/tri_az_buffered.tif", overwrite = TRUE) # Save output
+writeRaster(tri, "data_processed/tri.tif", overwrite = TRUE) # Save output
 
-## Topographic Positioning Index
-tpi <- terrain(dem_crop, 
+### Topographic Positioning Index
+tpi <- terrain(elev, 
                v = "TPI")
 tpi # Preview object
 plot(tpi) # Plot TRI raster
-writeRaster(tpi, "data/processed/tpi_az_buffered.tif", overwrite = TRUE) # Save output
+writeRaster(tpi, "data_processed/tpi.tif", overwrite = TRUE) # Save output
 
+# Bioclimatic normals
 
-# Convert karst polygons to SpatRaster object
-## Generate overlay grid
-karst_grid <- rast(nrows = 685, ncols = 587, 
-                   extent = ext(bioclim_crop),
-                   crs = crs(bioclim_crop),
-                   resolution = 1000)
-karst_grid # Preview object
+## Read in bioclim normals rasters (2000-2021 from WorldClim)
+bioclim_files <- list.files("data_raw/bioclim/") # Create list of bioclimatic normal rasters 
 
-## Convert to density raster
-karst_rast <- rasterize(karst_crop, karst_grid, 
-                        field = "OBJECTID",
-                        cover = TRUE)
-karst_rast # Preview object
-plot(karst_rast) # Plot raster
-karst_rast <- subst(karst_rast, NA, 0) # Replace NA values with 0s
-karst_rast # Preview object again
-plot(karst_rast) # Replot
-karst_rast <- crop(karst_rast, az_buffered) # Crop to AZ boundary
-names(karst_rast) <- "karst_density" # Rename raster layer with covariate names
-writeRaster(karst_rast, "data/processed/karst_density_az_buffered.tif", overwrite = TRUE) # Save output
+## Create multi-layer SpatRaster object for bioclim variables
+bioclim_raw <- rast(paste0("data_raw/bioclim/", bioclim_files))
+bioclim_raw # Preview object
 
-## Reclassify as binary raster
-karst_presence <- karst_rast # Create new object
-karst_presence[karst_presence > 0] <- 1 # Convert values > 0 to 1s
-karst_presence[karst_presence == 0] <- NA # Convert 0s to NAs
-karst_presence # Preview object
-summary(karst_presence) # Check that # of NA values matches that of karst_rast
-plot(karst_presence, colNA = "gray") # Plot raster
-names(karst_presence) <- "karst_presence"
-writeRaster(karst_presence, "data/processed/karst_presence_az_buffered.tif", overwrite = TRUE) # Save output
+## Give bioclim layers more descriptive names
+bioclim_raw <- bioclim_raw |> 
+  rename(max_temp_wm = bio5, # Max temp of warmest month
+         min_temp_cm = bio6, # Min temp of coldest month
+         precip_wq = bio16, # Precipitation of wettest quarter
+         precip_dq = bio17) # Precipitation of coldest quarter
+plot(bioclim_raw)
 
-# Create distance to karst raster
-karst_dist <- terra::distance(karst_presence)
-karst_dist <- crop(karst_dist, az_buffered) # Recrop to AZ boundary
-karst_dist # Preview object
-plot(karst_dist) # Replot raster
-plot(az_project, add = TRUE) # Overlay Az boundary
-names(karst_dist) <- "karst_dist_m"
-writeRaster(karst_dist, "data/processed/karst_dist_az_buffered.tif", overwrite = TRUE) # Save output
+## Resample and reproject bioclim layers based on DEM template raster
+bioclim <- project(bioclim_raw, elev, method = "bilinear")
+plot(bioclim)
+bioclim
+plot(bioclim[[1]])
+plot(az, add = TRUE)
+writeRaster(bioclim, "data_processed/bioclim.tif", overwrite = TRUE) # Save output
+
+# Test collinearity and select covariates
+
+## Combine rasters
+envs <- c(bioclim, elev, slope, aspect, tpi, tri)
+envs
+plot(envs)
+
+## Crop to masked AZ extent
+envs_az <- crop(envs, az, mask = TRUE)
+plot(envs_az)
+
+## Crop to masked AZ buffer extent
+envs_az_buffer <- crop(envs, az_buffer, mask = TRUE)
+plot(envs_az_buffer)
+
+## Test layer collinearity using VIF
+vif_test <- vifstep(envs_az)
+vif_test
+envs_subset <- usdm::exclude(envs_az, vif_test) # Get subset of non-collinear covariates for az masked raster
+envs_buffer_subset <- usdm::exclude(envs_az_buffer, vif_test) # Get subset for AZ buffered raster
+plot(envs_subset) 
+plot(envs_buffer_subset)
+
+## Test pairwise collinearity of subset using a Pearson's correlation
+cor <- layerCor(envs_subset, fun = "cor") |> 
+  as.data.frame() |>  # Create correlation matrix
+  select(starts_with("correlation.")) |>  # Clean up columns
+  rename_with(~ str_remove(., "^correlation\\."))
+head(cor)
+
+## Summarize highly correlated (cor > 0.75) covariates 
+cor_df <- cor |> 
+  rownames_to_column("cov1") |> 
+  pivot_longer(precip_wq:TRI, # Update this based on covariates included
+               names_to = "cov2",
+               values_to = "cor") |> 
+  filter(cov1 != cov2) |> 
+  mutate(cor = abs(cor)) |> 
+  filter(cor >= 0.75) |> 
+  mutate(cov_order = paste(cov1, cov2) |> # Start workflow to remove duplicates
+           strsplit(split = ' ') |> 
+           map_chr( ~ sort(.x) |>  
+                      paste(collapse = ' '))) |> 
+  mutate(count = 1) |> 
+  group_by(cov_order) |> 
+  mutate(num = row_number()) |> 
+  filter(num != 2) |> 
+  ungroup() |> 
+  select(cov1, cov2, cor) |> 
+  arrange(desc(cor))
+cor_df # Preview object
+
+### Remove TRI since it is highly correlated with slope (r ~ 0.9)
+envs_subset <- envs_subset |> 
+  select(-TRI)
+names(envs_subset)
+
+envs_buffer_subset <- envs_buffer_subset |> 
+  select(-TRI)
+names(envs_buffer_subset)
+
+## Retest VIF
+vif(envs_subset)
+
+## Z-score standardize
+covs4foragesdms <- scale(envs_subset) |> 
+  rename(tpi = TPI)
+summary(covs4foragesdms)
+plot(covs4foragesdms)
+
+covs4foragesdms_buffer <- scale(envs_buffer_subset) |> 
+  rename(tpi = TPI)
+summary(covs4foragesdms_buffer)
+plot(covs4foragesdms_buffer)
+
+## Save output
+writeRaster(covs4foragesdms, "data_processed/covs4foragesdms.tif", overwrite = TRUE)
+writeRaster(covs4foragesdms_buffer, "data_processed/covs4foragesdms_buffer.tif", overwrite = TRUE)
+
+# Sample available points for forage species
+
+## Define species
+#sp <- "cagi"
+#sp <- "stth"
+sp <- "agave"
+
+## Read in species data
+sp_raw <- read_csv(paste0("data_processed/", sp, "_occ.csv"))
+
+## Create SpatVector object of occurrence points
+sp_used_sv <-  vect(sp_raw,
+                    geom = c("longitude", "latitude"),
+                            crs = proj) 
+sp_used_sv
+plot(envs[[1]]) # Plot one environmental raster
+plot(az, add = TRUE) # Overlay study area polygon
+plot(sp_used_sv, add = TRUE, pch = 1, cex = 0.75, col = "red") # Plot used points
+
+## Convert points to data frame objects
+sp_used <- crds(sp_used_sv)
+sp_used <- as.data.frame(sp_used) |> 
+  rename("longitude" = "x", "latitude" = "y") |> 
+  mutate(pa = 1) |>  # Populate presence/absence column 
+  mutate(weight = 1)# Weight used points as 1
+head(sp_used) # Preview object
+
+## Set seed for random number generator
+set.seed(1404)
+
+## Read in background points (if already generated)
+#sp_avail <- read.csv(paste0("data_processed/", sp, "_avail.csv"))
+
+## Generate available (i.e., background) points
+system.time(sp_avail_sv <- spatSample(az,
+                                      size = 100000,
+                                      method = "random"))
+
+plot(envs[[1]]) # Plot one environmental raster
+plot(az, add = TRUE) # Overlay study area polygon
+plot(sp_avail_sv, add = TRUE, pch = 1, cex = 0.75, col = "white") # Add available points
+plot(sp_used_sv, add = TRUE, cex = 0.75, col = "red") # Add used points
+
+sp_avail <- crds(sp_avail_sv)
+sp_avail <- as.data.frame(sp_avail)
+sp_avail <- sp_avail |>
+  rename("longitude" = "x", "latitude" = "y") |>
+  mutate(pa = 0) |>
+  mutate(weight = 5000) # weight available points as 5000
+head(sp_avail) # Preview object
+
+## Join used and available points into a single data frame
+sp_pts <- rbind(sp_used, sp_avail)
+head(sp_pts) # Preview object
+table(sp_pts$pa) # Compare used/available point counts
+
+## Save output
+write_csv(sp_used, paste0("data_processed/", sp, "_used.csv")) 
+write_csv(sp_avail, paste0("data_processed/", sp, "_avail.csv")) 
